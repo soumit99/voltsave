@@ -20,6 +20,78 @@ interface SettingsViewProps {
   onNotify: (msg: string) => void;
 }
 
+interface WeeklyPriceGroup {
+  weekStart: string;
+  weekEnd: string;
+  label: string;
+  dates: string[];
+  minPrice: number;
+  maxPrice: number;
+  note?: string;
+}
+
+function getIsoWeekStart(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() - day + 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+function addDays(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatWeekLabel(weekStart: string, weekEnd: string): string {
+  const [sy, sm, sd] = weekStart.split('-').map(Number);
+  const [ey, em, ed] = weekEnd.split('-').map(Number);
+  const startDt = new Date(Date.UTC(sy, sm - 1, sd));
+  const endDt = new Date(Date.UTC(ey, em - 1, ed));
+  const startStr = startDt.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: sy !== ey ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  });
+  const endStr = endDt.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `${startStr} – ${endStr}`;
+}
+
+function groupFuelPricesByWeek(entries: FuelPriceEntry[]): WeeklyPriceGroup[] {
+  const map = new Map<string, FuelPriceEntry[]>();
+  for (const entry of entries) {
+    const start = getIsoWeekStart(entry.date);
+    const list = map.get(start) ?? [];
+    list.push(entry);
+    map.set(start, list);
+  }
+
+  return [...map.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([weekStart, list]) => {
+      const weekEnd = addDays(weekStart, 6);
+      const prices = list.map((e) => e.pricePerLitre);
+      const uniqueNotes = [...new Set(list.map((e) => e.note).filter(Boolean))];
+      return {
+        weekStart,
+        weekEnd,
+        label: formatWeekLabel(weekStart, weekEnd),
+        dates: list.map((e) => e.date),
+        minPrice: Math.min(...prices),
+        maxPrice: Math.max(...prices),
+        note: uniqueNotes.length === 1 ? uniqueNotes[0] : undefined,
+      };
+    });
+}
+
 export function SettingsView({
   settings,
   fuelPrices,
@@ -85,9 +157,9 @@ export function SettingsView({
     onNotify(`Saved ${settings.currencySymbol}${val.toFixed(2)}/L for ${formatDisplayDate(newPriceDate)}.`);
   }
 
-  async function deleteFuelPrice(date: string) {
-    await db.fuelPrices.delete(date);
-    onNotify(`Removed price for ${formatDisplayDate(date)}.`);
+  async function deleteFuelPriceWeek(week: WeeklyPriceGroup) {
+    await db.fuelPrices.bulkDelete(week.dates);
+    onNotify(`Removed ${week.dates.length} saved date${week.dates.length === 1 ? '' : 's'} for ${week.label}.`);
   }
 
   async function handleExportBackup() {
@@ -124,7 +196,7 @@ export function SettingsView({
     onNotify('All local trip history and saved fuel prices cleared.');
   }
 
-  const sortedPrices = [...fuelPrices].sort((a, b) => b.date.localeCompare(a.date));
+  const weeklyPrices = groupFuelPricesByWeek(fuelPrices);
 
   return (
     <div className="stack">
@@ -227,16 +299,18 @@ export function SettingsView({
         </div>
       </form>
 
-      {/* Daily Petrol Price History */}
+      {/* Petrol Price History (Weekly Display) */}
       <div className="card stack" style={{ gap: 16 }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <div>
-            <h2 className="card-title">Daily Petrol Price History</h2>
+            <h2 className="card-title">Petrol Price History</h2>
             <p className="card-desc">
-              Each trip uses the exact rate saved for its date, or falls back to the latest earlier rate.
+              Grouped weekly for display. Daily rates stay saved in the database so each trip uses its exact date rate.
             </p>
           </div>
-          <span className="badge badge-neutral">{sortedPrices.length} dates saved</span>
+          <span className="badge badge-neutral">
+            {weeklyPrices.length} {weeklyPrices.length === 1 ? 'week' : 'weeks'}
+          </span>
         </div>
 
         <form className="form-grid form-grid-3" style={{ alignItems: 'end' }} onSubmit={(e) => void addFuelPrice(e)}>
@@ -277,30 +351,37 @@ export function SettingsView({
           </div>
         </form>
 
-        {sortedPrices.length > 0 ? (
+        {weeklyPrices.length > 0 ? (
           <div className="price-list">
-            {sortedPrices.slice(0, 60).map((entry) => (
-              <div key={entry.date} className="price-row">
-                <div>
-                  <strong style={{ fontSize: '0.88rem' }}>{formatDisplayDate(entry.date)}</strong>
-                  {entry.note && <div className="trip-meta">{entry.note}</div>}
+            {weeklyPrices.slice(0, 60).map((week) => {
+              const sameRate = Math.abs(week.maxPrice - week.minPrice) < 0.005;
+              const rateText = sameRate
+                ? `${settings.currencySymbol}${week.minPrice.toFixed(2)}/L`
+                : `${settings.currencySymbol}${week.minPrice.toFixed(2)} – ${settings.currencySymbol}${week.maxPrice.toFixed(2)}/L`;
+              return (
+                <div key={week.weekStart} className="price-row">
+                  <div>
+                    <strong style={{ fontSize: '0.88rem' }}>{week.label}</strong>
+                    <div className="trip-meta">
+                      {week.dates.length} {week.dates.length === 1 ? 'day' : 'days'} saved
+                      {week.note ? ` · ${week.note}` : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span className="badge badge-amber tabular">{rateText}</span>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      aria-label={`Delete saved prices for week ${week.label}`}
+                      title={`Delete ${week.dates.length} saved date${week.dates.length === 1 ? '' : 's'}`}
+                      onClick={() => void deleteFuelPriceWeek(week)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span className="badge badge-amber tabular">
-                    {settings.currencySymbol}
-                    {entry.pricePerLitre.toFixed(2)}/L
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    aria-label={`Delete price for ${entry.date}`}
-                    onClick={() => void deleteFuelPrice(entry.date)}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="field-hint">
