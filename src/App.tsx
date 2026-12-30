@@ -36,34 +36,9 @@ export function App() {
   const [dbError, setDbError] = useState<string | null>(null);
   const [dbRetryKey, setDbRetryKey] = useState(0);
 
-  const settingsQuery = useLiveQuery(async () => {
-    try {
-      return await db.settings.get('default');
-    } catch (err) {
-      setDbError(err instanceof Error ? err.message : 'Failed to read settings from local storage.');
-      return undefined;
-    }
-  }, [dbRetryKey]);
-
-  const tripsQuery = useLiveQuery(async () => {
-    try {
-      const rows = await db.trips.toArray();
-      setDbError(null);
-      return rows;
-    } catch (err) {
-      setDbError(err instanceof Error ? err.message : 'Failed to read trips from local storage.');
-      return undefined;
-    }
-  }, [dbRetryKey]);
-
-  const fuelPricesQuery = useLiveQuery(async () => {
-    try {
-      return await db.fuelPrices.toArray();
-    } catch (err) {
-      setDbError(err instanceof Error ? err.message : 'Failed to read fuel prices from local storage.');
-      return undefined;
-    }
-  }, [dbRetryKey]);
+  const settingsQuery = useLiveQuery(() => db.settings.get('default'), [dbRetryKey]);
+  const tripsQuery = useLiveQuery(() => db.trips.toArray(), [dbRetryKey]);
+  const fuelPricesQuery = useLiveQuery(() => db.fuelPrices.toArray(), [dbRetryKey]);
 
   const isLoadingDb = tripsQuery === undefined && !dbError;
   const settings = settingsQuery ?? DEFAULT_SETTINGS;
@@ -71,12 +46,24 @@ export function App() {
   const fuelPrices = fuelPricesQuery ?? [];
 
   useEffect(() => {
-    void ensureDefaultSettings().catch((err) => {
-      setDbError(err instanceof Error ? err.message : 'Could not initialize local database.');
-    });
+    let cancelled = false;
+    void db
+      .open()
+      .then(() => ensureDefaultSettings())
+      .then(() => {
+        if (!cancelled) setDbError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDbError(err instanceof Error ? err.message : 'Could not initialize local database.');
+        }
+      });
     void requestPersistentStorage().then(({ persisted }) => {
-      setStoragePersisted(persisted);
+      if (!cancelled) setStoragePersisted(persisted);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [dbRetryKey]);
 
   const notify = useCallback((msg: string) => {

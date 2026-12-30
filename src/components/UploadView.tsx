@@ -126,7 +126,7 @@ export function UploadView({
     setError(null);
 
     try {
-      await db.transaction(
+      const savePromise = db.transaction(
         'rw',
         [db.trips, db.fuelPrices, db.settings, db.importBatches],
         async () => {
@@ -176,6 +176,23 @@ export function UploadView({
           });
         }
       );
+
+      let timeoutId: number | undefined;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          reject(
+            new Error(
+              'Saving timed out because local storage was busy. Please close and reopen the app, then try importing again.'
+            )
+          );
+        }, 12000);
+      });
+
+      try {
+        await Promise.race([savePromise, timeoutPromise]);
+      } finally {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      }
 
       const verifiedTotal = await db.trips.count();
       const summary = {
