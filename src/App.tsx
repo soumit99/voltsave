@@ -33,38 +33,17 @@ export function App() {
   const [view, setView] = useState<AppView>('dashboard');
   const [toast, setToast] = useState<string | null>(null);
   const [storagePersisted, setStoragePersisted] = useState(false);
-  const [dbError, setDbError] = useState<string | null>(null);
-  const [dbRetryKey, setDbRetryKey] = useState(0);
 
-  const settingsQuery = useLiveQuery(() => db.settings.get('default'), [dbRetryKey]);
-  const tripsQuery = useLiveQuery(() => db.trips.toArray(), [dbRetryKey]);
-  const fuelPricesQuery = useLiveQuery(() => db.fuelPrices.toArray(), [dbRetryKey]);
-
-  const isLoadingDb = tripsQuery === undefined && !dbError;
-  const settings = settingsQuery ?? DEFAULT_SETTINGS;
-  const trips = tripsQuery ?? [];
-  const fuelPrices = fuelPricesQuery ?? [];
+  const settings = useLiveQuery(() => db.settings.get('default')) ?? DEFAULT_SETTINGS;
+  const trips = useLiveQuery(() => db.trips.toArray()) ?? [];
+  const fuelPrices = useLiveQuery(() => db.fuelPrices.toArray()) ?? [];
 
   useEffect(() => {
-    let cancelled = false;
-    void db
-      .open()
-      .then(() => ensureDefaultSettings())
-      .then(() => {
-        if (!cancelled) setDbError(null);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setDbError(err instanceof Error ? err.message : 'Could not initialize local database.');
-        }
-      });
+    void ensureDefaultSettings();
     void requestPersistentStorage().then(({ persisted }) => {
-      if (!cancelled) setStoragePersisted(persisted);
+      setStoragePersisted(persisted);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [dbRetryKey]);
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -121,9 +100,7 @@ export function App() {
             Offline &amp; Private
           </div>
           <p className="sidebar-footer-desc">
-            {isLoadingDb
-              ? 'Loading local IndexedDB…'
-              : `${trips.length} trip${trips.length === 1 ? '' : 's'} stored locally in IndexedDB.`}
+            {trips.length} trip{trips.length === 1 ? '' : 's'} stored locally in IndexedDB.
             {storagePersisted ? ' Persistent storage is enabled.' : ''}
           </p>
         </div>
@@ -145,64 +122,37 @@ export function App() {
 
       {/* Main Content */}
       <main className="main-area">
-        {dbError ? (
-          <div className="card empty-state" role="alert">
-            <h1 className="empty-title">Couldn&apos;t read local data</h1>
-            <p className="empty-desc">
-              {dbError} Your saved data has not been cleared—tap Retry to reopen IndexedDB.
-            </p>
-            <button
-              id="retry-db-btn"
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setDbError(null);
-                setDbRetryKey((k) => k + 1);
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        ) : isLoadingDb ? (
-          <div className="card empty-state" aria-busy="true">
-            <h1 className="empty-title">Loading your trips…</h1>
-            <p className="empty-desc">Opening local IndexedDB storage on this device.</p>
-          </div>
-        ) : (
-          <>
-            {view === 'dashboard' && (
-              <DashboardView
-                computedTrips={computedTrips}
-                settings={settings}
-                onNavigate={setView}
-              />
-            )}
-            {view === 'upload' && (
-              <UploadView
-                settings={settings}
-                existingTripIds={existingTripIds}
-                onNavigate={setView}
-                onNotify={notify}
-              />
-            )}
-            {view === 'trips' && (
-              <TripsView
-                computedTrips={computedTrips}
-                settings={settings}
-                onNavigate={setView}
-                onNotify={notify}
-              />
-            )}
-            {view === 'settings' && (
-              <SettingsView
-                settings={settings}
-                fuelPrices={fuelPrices}
-                tripCount={trips.length}
-                storagePersisted={storagePersisted}
-                onNotify={notify}
-              />
-            )}
-          </>
+        {view === 'dashboard' && (
+          <DashboardView
+            computedTrips={computedTrips}
+            settings={settings}
+            onNavigate={setView}
+          />
+        )}
+        {view === 'upload' && (
+          <UploadView
+            settings={settings}
+            existingTripIds={existingTripIds}
+            onNavigate={setView}
+            onNotify={notify}
+          />
+        )}
+        {view === 'trips' && (
+          <TripsView
+            computedTrips={computedTrips}
+            settings={settings}
+            onNavigate={setView}
+            onNotify={notify}
+          />
+        )}
+        {view === 'settings' && (
+          <SettingsView
+            settings={settings}
+            fuelPrices={fuelPrices}
+            tripCount={trips.length}
+            storagePersisted={storagePersisted}
+            onNotify={notify}
+          />
         )}
       </main>
 
