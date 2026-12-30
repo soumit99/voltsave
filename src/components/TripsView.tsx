@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Search, Trash2, Upload } from 'lucide-react';
 import { db } from '../db';
 import {
@@ -21,6 +21,16 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'distance' | 'savings'>('date');
   const [pageSize, setPageSize] = useState(40);
+  const [pendingDeleteTrip, setPendingDeleteTrip] = useState<ComputedTrip | null>(null);
+
+  useEffect(() => {
+    if (!pendingDeleteTrip) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setPendingDeleteTrip(null);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingDeleteTrip]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -44,7 +54,10 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
   const visible = filtered.slice(0, pageSize);
   const sym = settings.currencySymbol;
 
-  async function handleDelete(id: string) {
+  async function confirmDeleteTrip() {
+    if (!pendingDeleteTrip) return;
+    const id = pendingDeleteTrip.id;
+    setPendingDeleteTrip(null);
     await db.trips.delete(id);
     onNotify('Trip removed.');
   }
@@ -181,7 +194,7 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
                       className="icon-btn danger"
                       title="Delete trip"
                       aria-label={`Delete trip on ${t.startDate}`}
-                      onClick={() => void handleDelete(t.id)}
+                      onClick={() => setPendingDeleteTrip(t)}
                     >
                       <Trash2 size={15} />
                     </button>
@@ -212,7 +225,7 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
                 type="button"
                 className="icon-btn danger"
                 aria-label="Delete trip"
-                onClick={() => void handleDelete(t.id)}
+                onClick={() => setPendingDeleteTrip(t)}
               >
                 <Trash2 size={15} />
               </button>
@@ -250,6 +263,59 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
           >
             Show More ({filtered.length - pageSize} remaining)
           </button>
+        </div>
+      )}
+
+      {pendingDeleteTrip && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => setPendingDeleteTrip(null)}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-trip-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="delete-trip-modal-title" className="modal-title">
+              Remove this trip?
+            </h2>
+            <p className="modal-desc">
+              Are you sure you want to delete this trip? This will recalculate your savings totals.
+            </p>
+            <div className="modal-summary">
+              <div className="trip-route" style={{ fontSize: '0.86rem' }}>
+                <span>{shortenLocation(pendingDeleteTrip.startLocation)}</span>
+                <ArrowRight size={12} className="text-muted" />
+                <span>{shortenLocation(pendingDeleteTrip.endLocation)}</span>
+              </div>
+              <div className="trip-meta">
+                {formatDisplayDate(pendingDeleteTrip.startDate)} ·{' '}
+                {formatShortTime(pendingDeleteTrip.startTime)} ·{' '}
+                {formatDistance(pendingDeleteTrip.distanceKm)}
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                id="cancel-delete-trip-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setPendingDeleteTrip(null)}
+              >
+                Cancel
+              </button>
+              <button
+                id="confirm-delete-trip-btn"
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => void confirmDeleteTrip()}
+              >
+                Delete Trip
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
