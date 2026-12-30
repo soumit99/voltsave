@@ -1,0 +1,394 @@
+import { useRef, useState } from 'react';
+import {
+  Download,
+  HardDrive,
+  Plus,
+  Save,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { clearAllData, db, exportBackup, importBackup } from '../db';
+import { formatDisplayDate } from '../lib/formatters';
+import type { AppSettings, FuelPriceEntry } from '../types';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  fuelPrices: FuelPriceEntry[];
+  tripCount: number;
+  storagePersisted: boolean;
+  onNotify: (msg: string) => void;
+}
+
+export function SettingsView({
+  settings,
+  fuelPrices,
+  tripCount,
+  storagePersisted,
+  onNotify,
+}: SettingsViewProps) {
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const [mileage, setMileage] = useState(String(settings.petrolMileageKmpl));
+  const [defaultPetrol, setDefaultPetrol] = useState(String(settings.defaultPetrolPrice));
+  const [elecRate, setElecRate] = useState(String(settings.electricityRatePerKwh));
+  const [cityLabel, setCityLabel] = useState(settings.cityLabel);
+  const [vehicleName, setVehicleName] = useState(settings.vehicleName);
+
+  const [newPriceDate, setNewPriceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [newPriceValue, setNewPriceValue] = useState(String(settings.defaultPetrolPrice));
+  const [newPriceNote, setNewPriceNote] = useState('');
+
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  async function saveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    const m = Number(mileage);
+    const p = Number(defaultPetrol);
+    const el = Number(elecRate);
+    if (!Number.isFinite(m) || m <= 0) {
+      onNotify('Petrol mileage must be greater than 0.');
+      return;
+    }
+    if (!Number.isFinite(p) || p <= 0) {
+      onNotify('Petrol price must be greater than 0.');
+      return;
+    }
+    if (!Number.isFinite(el) || el < 0) {
+      onNotify('Electricity rate cannot be negative.');
+      return;
+    }
+    await db.settings.put({
+      ...settings,
+      petrolMileageKmpl: m,
+      defaultPetrolPrice: p,
+      electricityRatePerKwh: el,
+      cityLabel: cityLabel.trim() || 'Local',
+      vehicleName: vehicleName.trim() || 'EV',
+    });
+    onNotify('Savings settings updated.');
+  }
+
+  async function addFuelPrice(e: React.FormEvent) {
+    e.preventDefault();
+    const val = Number(newPriceValue);
+    if (!newPriceDate || !Number.isFinite(val) || val <= 0) {
+      onNotify('Enter a valid date and petrol price.');
+      return;
+    }
+    await db.fuelPrices.put({
+      date: newPriceDate,
+      pricePerLitre: Math.round(val * 100) / 100,
+      note: newPriceNote.trim() || undefined,
+    });
+    setNewPriceNote('');
+    onNotify(`Saved ${settings.currencySymbol}${val.toFixed(2)}/L for ${formatDisplayDate(newPriceDate)}.`);
+  }
+
+  async function deleteFuelPrice(date: string) {
+    await db.fuelPrices.delete(date);
+    onNotify(`Removed price for ${formatDisplayDate(date)}.`);
+  }
+
+  async function handleExportBackup() {
+    const payload = await exportBackup();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `voltsave-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('Backup JSON downloaded.');
+  }
+
+  async function handleImportBackup(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const result = await importBackup(parsed, 'merge');
+      onNotify(
+        `Restored ${result.tripsAdded} trips and ${result.pricesImported} fuel price entries.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Invalid JSON backup file.');
+    }
+  }
+
+  async function handleClearAll() {
+    await clearAllData();
+    setConfirmClear(false);
+    onNotify('All local trip history and saved fuel prices cleared.');
+  }
+
+  const sortedPrices = [...fuelPrices].sort((a, b) => b.date.localeCompare(a.date));
+
+  return (
+    <div className="stack">
+      <div className="page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h1 className="page-title">Settings &amp; Backup</h1>
+          <p className="page-subtitle">
+            Customize your petrol car baseline, track daily fuel prices, and back up your data.
+          </p>
+        </div>
+      </div>
+
+      {/* Rates & Baseline */}
+      <form className="card stack" style={{ gap: 16 }} onSubmit={(e) => void saveSettings(e)}>
+        <div className="card-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h2 className="card-title">Comparison Rates</h2>
+            <p className="card-desc">
+              Updating these recalculates your entire dashboard immediately.
+            </p>
+          </div>
+        </div>
+
+        <div className="form-grid form-grid-3">
+          <div className="field">
+            <label htmlFor="setting-mileage">Petrol Car Mileage (km/L)</label>
+            <input
+              id="setting-mileage"
+              type="number"
+              step="0.1"
+              min="1"
+              className="input tabular"
+              value={mileage}
+              onChange={(e) => setMileage(e.target.value)}
+            />
+            <p className="field-hint">Default: 17 km/L</p>
+          </div>
+
+          <div className="field">
+            <label htmlFor="setting-petrol-price">
+              Default Petrol Price ({settings.currencySymbol}/L)
+            </label>
+            <input
+              id="setting-petrol-price"
+              type="number"
+              step="0.01"
+              min="1"
+              className="input tabular"
+              value={defaultPetrol}
+              onChange={(e) => setDefaultPetrol(e.target.value)}
+            />
+            <p className="field-hint">Fallback when a date has no saved rate</p>
+          </div>
+
+          <div className="field">
+            <label htmlFor="setting-elec-rate">
+              EV Electricity Rate ({settings.currencySymbol}/kWh)
+            </label>
+            <input
+              id="setting-elec-rate"
+              type="number"
+              step="0.1"
+              min="0"
+              className="input tabular"
+              value={elecRate}
+              onChange={(e) => setElecRate(e.target.value)}
+            />
+            <p className="field-hint">Set to 0 for gross petrol avoided / solar charging</p>
+          </div>
+        </div>
+
+        <div className="form-grid form-grid-2">
+          <div className="field">
+            <label htmlFor="setting-vehicle-name">EV Model Name</label>
+            <input
+              id="setting-vehicle-name"
+              type="text"
+              className="input"
+              value={vehicleName}
+              onChange={(e) => setVehicleName(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="setting-city">City / State Label</label>
+            <input
+              id="setting-city"
+              type="text"
+              className="input"
+              value={cityLabel}
+              onChange={(e) => setCityLabel(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div>
+          <button id="save-settings-btn" type="submit" className="btn btn-primary">
+            <Save size={16} />
+            Save Rates
+          </button>
+        </div>
+      </form>
+
+      {/* Daily Petrol Price History */}
+      <div className="card stack" style={{ gap: 16 }}>
+        <div className="card-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h2 className="card-title">Daily Petrol Price History</h2>
+            <p className="card-desc">
+              Each trip uses the exact rate saved for its date, or falls back to the latest earlier rate.
+            </p>
+          </div>
+          <span className="badge badge-neutral">{sortedPrices.length} dates saved</span>
+        </div>
+
+        <form className="form-grid form-grid-3" style={{ alignItems: 'end' }} onSubmit={(e) => void addFuelPrice(e)}>
+          <div className="field">
+            <label htmlFor="price-date">Effective Date</label>
+            <input
+              id="price-date"
+              type="date"
+              className="input"
+              value={newPriceDate}
+              onChange={(e) => setNewPriceDate(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="price-value">Petrol Price ({settings.currencySymbol}/L)</label>
+            <input
+              id="price-value"
+              type="number"
+              step="0.01"
+              min="1"
+              className="input tabular"
+              value={newPriceValue}
+              onChange={(e) => setNewPriceValue(e.target.value)}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              type="text"
+              className="input"
+              placeholder="Note (optional)"
+              value={newPriceNote}
+              onChange={(e) => setNewPriceNote(e.target.value)}
+            />
+            <button id="add-price-btn" type="submit" className="btn btn-secondary">
+              <Plus size={16} />
+              Add
+            </button>
+          </div>
+        </form>
+
+        {sortedPrices.length > 0 ? (
+          <div className="price-list">
+            {sortedPrices.slice(0, 60).map((entry) => (
+              <div key={entry.date} className="price-row">
+                <div>
+                  <strong style={{ fontSize: '0.88rem' }}>{formatDisplayDate(entry.date)}</strong>
+                  {entry.note && <div className="trip-meta">{entry.note}</div>}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span className="badge badge-amber tabular">
+                    {settings.currencySymbol}
+                    {entry.pricePerLitre.toFixed(2)}/L
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    aria-label={`Delete price for ${entry.date}`}
+                    onClick={() => void deleteFuelPrice(entry.date)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="field-hint">
+            No date-specific prices saved yet. All trips use your default rate of{' '}
+            <strong>
+              {settings.currencySymbol}
+              {settings.defaultPetrolPrice.toFixed(2)}/L
+            </strong>
+            .
+          </p>
+        )}
+      </div>
+
+      {/* Backup & Storage */}
+      <div className="card stack" style={{ gap: 16 }}>
+        <div className="card-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h2 className="card-title">Backup &amp; Local Storage</h2>
+            <p className="card-desc">
+              {tripCount} trip{tripCount === 1 ? '' : 's'} stored locally in IndexedDB on this device.
+            </p>
+          </div>
+          <span className={`badge ${storagePersisted ? 'badge-emerald' : 'badge-neutral'}`}>
+            {storagePersisted ? <ShieldCheck size={14} /> : <HardDrive size={14} />}
+            {storagePersisted ? 'Persistent Storage On' : 'Standard Local Storage'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            id="export-backup-btn"
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void handleExportBackup()}
+          >
+            <Download size={16} />
+            Export Backup (JSON)
+          </button>
+
+          <button
+            id="import-backup-btn"
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => backupInputRef.current?.click()}
+          >
+            <Upload size={16} />
+            Restore Backup (JSON)
+          </button>
+          <input
+            ref={backupInputRef}
+            id="backup-file-input"
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleImportBackup(e)}
+          />
+
+          {!confirmClear ? (
+            <button
+              id="clear-data-btn"
+              type="button"
+              className="btn btn-danger"
+              onClick={() => setConfirmClear(true)}
+            >
+              <Trash2 size={16} />
+              Clear All Data
+            </button>
+          ) : (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button
+                id="confirm-clear-data-btn"
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void handleClearAll()}
+              >
+                Confirm Clear
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setConfirmClear(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
