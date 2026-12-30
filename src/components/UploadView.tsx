@@ -40,6 +40,7 @@ export function UploadView({
     added: number;
     skipped: number;
     fileName: string;
+    totalSaved: number;
   } | null>(null);
 
   const loadLivePrice = useCallback(
@@ -176,11 +177,17 @@ export function UploadView({
         }
       );
 
-      const summary = { added: newTrips.length, skipped: duplicateCount, fileName };
+      const verifiedTotal = await db.trips.count();
+      const summary = {
+        added: newTrips.length,
+        skipped: duplicateCount,
+        fileName,
+        totalSaved: verifiedTotal,
+      };
       setLastImportResult(summary);
       setPreview(null);
       onNotify(
-        `Imported ${summary.added} new trips (${summary.skipped} duplicates skipped).`
+        `Imported ${summary.added} new trips (${summary.skipped} duplicates skipped). ${verifiedTotal} total saved.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save trips to IndexedDB.');
@@ -258,7 +265,8 @@ export function UploadView({
               {lastImportResult.skipped > 0
                 ? ` (${lastImportResult.skipped} duplicate${lastImportResult.skipped === 1 ? '' : 's'} skipped)`
                 : ''}
-              .
+              . <strong>{lastImportResult.totalSaved}</strong> total trip
+              {lastImportResult.totalSaved === 1 ? '' : 's'} verified in IndexedDB.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
