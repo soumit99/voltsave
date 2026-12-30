@@ -128,12 +128,11 @@ export async function fetchTodayPetrolPrice(
   }
 
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 8000);
+  const timeout = window.setTimeout(() => controller.abort(), 15000);
 
   try {
     const res = await fetch(FEED_URL, {
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
     });
     if (!res.ok) {
       throw new Error(`Fuel rate feed returned HTTP ${res.status}`);
@@ -156,6 +155,12 @@ export async function fetchTodayPetrolPrice(
       if (hit) {
         return { ...hit, fromCache: true };
       }
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Live fuel rate request timed out.');
+    }
+    if (err instanceof Error && /abort/i.test(err.message)) {
+      throw new Error('Live fuel rate request timed out.');
     }
     throw err instanceof Error ? err : new Error('Could not fetch today’s petrol price.');
   } finally {
