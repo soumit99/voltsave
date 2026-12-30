@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, FileSpreadsheet, UploadCloud } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, FileSpreadsheet, RefreshCw, UploadCloud } from 'lucide-react';
 import { db } from '../db';
+import { fetchTodayPetrolPrice, type LivePetrolPrice } from '../lib/fuelPriceApi';
 import { parseTripFile } from '../lib/parser';
 import { formatCurrency, formatDisplayDate, formatDistance } from '../lib/formatters';
 import type { AppSettings, AppView, ParsedFileResult } from '../types';
@@ -19,24 +20,61 @@ export function UploadView({
   onNotify,
 }: UploadViewProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const userEditedPriceRef = useRef(false);
+
   const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState('');
   const [preview, setPreview] = useState<ParsedFileResult | null>(null);
+
   const [applyPrice, setApplyPrice] = useState(String(settings.defaultPetrolPrice));
   const [savePriceForDates, setSavePriceForDates] = useState(true);
+
+  const [fetchingPrice, setFetchingPrice] = useState(false);
+  const [livePrice, setLivePrice] = useState<LivePetrolPrice | null>(null);
+  const [priceFetchError, setPriceFetchError] = useState<string | null>(null);
+
   const [lastImportResult, setLastImportResult] = useState<{
     added: number;
     skipped: number;
     fileName: string;
   } | null>(null);
 
+  const loadLivePrice = useCallback(
+    async (options?: { forceRefresh?: boolean; overwriteInput?: boolean }) => {
+      setFetchingPrice(true);
+      setPriceFetchError(null);
+      try {
+        const result = await fetchTodayPetrolPrice(settings.cityLabel || 'Goa', {
+          forceRefresh: options?.forceRefresh,
+        });
+        setLivePrice(result);
+        if (options?.overwriteInput || !userEditedPriceRef.current) {
+          setApplyPrice(String(result.price));
+        }
+      } catch (err) {
+        setLivePrice(null);
+        setPriceFetchError(
+          err instanceof Error
+            ? `${err.message} Using your saved default (${settings.currencySymbol}${settings.defaultPetrolPrice}/L) — you can edit it below.`
+            : `Offline or unable to reach fuel feed. Using ${settings.currencySymbol}${settings.defaultPetrolPrice}/L.`
+        );
+      } finally {
+        setFetchingPrice(false);
+      }
+    },
+    [settings.cityLabel, settings.currencySymbol, settings.defaultPetrolPrice]
+  );
+
   async function handleFile(file: File) {
     setError(null);
     setLastImportResult(null);
     setParsing(true);
+    userEditedPriceRef.current = false;
+    setApplyPrice(String(settings.defaultPetrolPrice));
+
     try {
       const result = await parseTripFile(file);
       if (result.trips.length === 0) {
@@ -44,6 +82,7 @@ export function UploadView({
       }
       setFileName(file.name);
       setPreview(result);
+      void loadLivePrice();
     } catch (err) {
       setPreview(null);
       setError(err instanceof Error ? err.message : 'Failed to read file.');
@@ -73,7 +112,10 @@ export function UploadView({
   const duplicateCount = preview ? preview.trips.length - newTrips.length : 0;
   const totalNewDistance = newTrips.reduce((sum, t) => sum + t.distanceKm, 0);
   const numericPrice = Number(applyPrice);
-  const validPrice = Number.isFinite(numericPrice) && numericPrice > 0 ? numericPrice : settings.defaultPetrolPrice;
+  const validPrice =
+    Number.isFinite(numericPrice) && numericPrice > 0
+      ? numericPrice
+      : settings.defaultPetrolPrice;
   const estimatedNewPetrolCost =
     (totalNewDistance / (settings.petrolMileageKmpl || 17)) * validPrice;
 
@@ -83,52 +125,63 @@ export function UploadView({
     setError(null);
 
     try {
-      await db.transaction('rw', [db.trips, db.fuelPrices, db.settings, db.importBatches], async () => {
-        if (newTrips.length > 0) {
-          await db.trips.bulkPut(newTrips);
-        }
-
-        if (savePriceForDates && preview.dateRangeStart && validPrice > 0) {
-          const uniqueDates = [...new Set(preview.trips.map((t) => t.startDate))];
-          const existingPrices = await db.fuelPrices.bulkGet(uniqueDates);
-          const toPut = uniqueDates
-            .filter((_, idx) => !existingPrices[idx])
-            .map((date) => ({
-              date,
-              pricePerLitre: validPrice,
-              note: `Imported with ${fileName}`,
-            }));
-          if (toPut.length > 0) {
-            await db.fuelPrices.bulkPut(toPut);
+      await db.transaction(
+        'rw',
+        [db.trips, db.fuelPrices, db.settings, db.importBatches],
+        async () => {
+          if (newTrips.length > 0) {
+            await db.trips.bulkPut(newTrips);
           }
-        }
 
-        if (preview.meta.modelName || preview.meta.registrationNumber) {
-          const current = (await db.settings.get('default')) ?? settings;
-          await db.settings.put({
-            ...current,
-            vehicleName: preview.meta.modelName || current.vehicleName,
-            registrationNumber: preview.meta.registrationNumber || current.registrationNumber,
+          if (savePriceForDates && preview.dateRangeStart && validPrice > 0) {
+            const uniqueDates = [...new Set(preview.trips.map((t) => t.startDate))];
+            const existingPrices = await db.fuelPrices.bulkGet(uniqueDates);
+            const sourceNote =
+              livePrice && Math.abs(validPrice - livePrice.price) < 0.001
+                ? `Live rate (${livePrice.cityName}, ${livePrice.asOf})`
+                : `Imported with ${fileName}`;
+            const toPut = uniqueDates
+              .filter((_, idx) => !existingPrices[idx])
+              .map((date) => ({
+                date,
+                pricePerLitre: validPrice,
+                note: sourceNote,
+              }));
+            if (toPut.length > 0) {
+              await db.fuelPrices.bulkPut(toPut);
+            }
+          }
+
+          if (preview.meta.modelName || preview.meta.registrationNumber) {
+            const current = (await db.settings.get('default')) ?? settings;
+            await db.settings.put({
+              ...current,
+              vehicleName: preview.meta.modelName || current.vehicleName,
+              registrationNumber:
+                preview.meta.registrationNumber || current.registrationNumber,
+            });
+          }
+
+          await db.importBatches.add({
+            fileName,
+            importedAt: new Date().toISOString(),
+            totalRows: preview.trips.length,
+            addedCount: newTrips.length,
+            skippedDuplicates: duplicateCount,
+            dateRangeStart: preview.dateRangeStart,
+            dateRangeEnd: preview.dateRangeEnd,
+            vehicleModel: preview.meta.modelName,
+            registrationNumber: preview.meta.registrationNumber,
           });
         }
-
-        await db.importBatches.add({
-          fileName,
-          importedAt: new Date().toISOString(),
-          totalRows: preview.trips.length,
-          addedCount: newTrips.length,
-          skippedDuplicates: duplicateCount,
-          dateRangeStart: preview.dateRangeStart,
-          dateRangeEnd: preview.dateRangeEnd,
-          vehicleModel: preview.meta.modelName,
-          registrationNumber: preview.meta.registrationNumber,
-        });
-      });
+      );
 
       const summary = { added: newTrips.length, skipped: duplicateCount, fileName };
       setLastImportResult(summary);
       setPreview(null);
-      onNotify(`Imported ${summary.added} new trips (${summary.skipped} duplicates skipped).`);
+      onNotify(
+        `Imported ${summary.added} new trips (${summary.skipped} duplicates skipped).`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save trips to IndexedDB.');
     } finally {
@@ -279,11 +332,34 @@ export function UploadView({
             </div>
           ))}
 
-          <div className="form-grid form-grid-2" style={{ alignItems: 'end' }}>
+          <div className="form-grid form-grid-2" style={{ alignItems: 'start' }}>
             <div className="field">
-              <label htmlFor="upload-petrol-price">
-                Petrol price for these dates ({settings.currencySymbol}/L)
-              </label>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <label htmlFor="upload-petrol-price">
+                  Petrol price for new dates ({settings.currencySymbol}/L)
+                </label>
+                <button
+                  id="refresh-live-price-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                  disabled={fetchingPrice}
+                  onClick={() => {
+                    userEditedPriceRef.current = false;
+                    void loadLivePrice({ forceRefresh: true, overwriteInput: true });
+                  }}
+                >
+                  <RefreshCw size={12} />
+                  {fetchingPrice ? 'Fetching...' : 'Refresh live'}
+                </button>
+              </div>
               <input
                 id="upload-petrol-price"
                 type="number"
@@ -291,10 +367,43 @@ export function UploadView({
                 min="1"
                 className="input tabular"
                 value={applyPrice}
-                onChange={(e) => setApplyPrice(e.target.value)}
+                onChange={(e) => {
+                  userEditedPriceRef.current = true;
+                  setApplyPrice(e.target.value);
+                }}
               />
+              {fetchingPrice && !livePrice && (
+                <p className="field-hint">
+                  Fetching today&apos;s petrol rate for {settings.cityLabel || 'Goa'}...
+                </p>
+              )}
+              {livePrice && (
+                <p className="field-hint">
+                  Live rate for <strong>{livePrice.cityName}</strong> ({livePrice.state}):{' '}
+                  <strong>
+                    {settings.currencySymbol}
+                    {livePrice.price.toFixed(2)}/L
+                  </strong>{' '}
+                  as of {formatDisplayDate(livePrice.asOf)}
+                  {livePrice.stale ? ' (carried)' : ''} · Source:{' '}
+                  <a
+                    href={livePrice.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: 'var(--emerald-700)', textDecoration: 'underline' }}
+                  >
+                    fuelrate.in
+                  </a>
+                  . You can still edit the value above.
+                </p>
+              )}
+              {!fetchingPrice && priceFetchError && (
+                <p className="field-hint" style={{ color: 'var(--amber-700)' }}>
+                  {priceFetchError}
+                </p>
+              )}
               <p className="field-hint">
-                Existing saved dates won&apos;t be overwritten; you can fine-tune individual dates in Settings.
+                Applies only to trip dates with no saved price yet; existing dates keep their saved rates.
               </p>
             </div>
 
@@ -305,7 +414,7 @@ export function UploadView({
                 gap: 8,
                 fontSize: '0.86rem',
                 color: 'var(--ink-secondary)',
-                paddingBottom: 10,
+                paddingTop: 28,
                 cursor: 'pointer',
               }}
             >

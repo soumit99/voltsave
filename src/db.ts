@@ -10,7 +10,7 @@ import type {
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'default',
   petrolMileageKmpl: 17,
-  defaultPetrolPrice: 96.5,
+  defaultPetrolPrice: 104,
   electricityRatePerKwh: 0,
   vehicleName: 'e VITARA',
   registrationNumber: '',
