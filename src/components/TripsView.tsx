@@ -58,8 +58,12 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
     if (!pendingDeleteTrip) return;
     const id = pendingDeleteTrip.id;
     setPendingDeleteTrip(null);
-    await db.trips.delete(id);
-    onNotify('Trip removed.');
+    try {
+      await db.trips.delete(id);
+      onNotify('Trip removed.');
+    } catch (err) {
+      onNotify(err instanceof Error ? `Could not remove trip: ${err.message}` : 'Could not remove trip.');
+    }
   }
 
   if (computedTrips.length === 0) {

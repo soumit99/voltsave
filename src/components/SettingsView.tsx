@@ -130,15 +130,19 @@ export function SettingsView({
       onNotify('Electricity rate cannot be negative.');
       return;
     }
-    await db.settings.put({
-      ...settings,
-      petrolMileageKmpl: m,
-      defaultPetrolPrice: p,
-      electricityRatePerKwh: el,
-      cityLabel: cityLabel.trim() || 'Local',
-      vehicleName: vehicleName.trim() || 'EV',
-    });
-    onNotify('Savings settings updated.');
+    try {
+      await db.settings.put({
+        ...settings,
+        petrolMileageKmpl: m,
+        defaultPetrolPrice: p,
+        electricityRatePerKwh: el,
+        cityLabel: cityLabel.trim() || 'Local',
+        vehicleName: vehicleName.trim() || 'EV',
+      });
+      onNotify('Savings settings updated.');
+    } catch (err) {
+      onNotify(err instanceof Error ? `Failed to save settings: ${err.message}` : 'Failed to save settings.');
+    }
   }
 
   async function addFuelPrice(e: React.FormEvent) {
@@ -148,30 +152,42 @@ export function SettingsView({
       onNotify('Enter a valid date and petrol price.');
       return;
     }
-    await db.fuelPrices.put({
-      date: newPriceDate,
-      pricePerLitre: Math.round(val * 100) / 100,
-      note: newPriceNote.trim() || undefined,
-    });
-    setNewPriceNote('');
-    onNotify(`Saved ${settings.currencySymbol}${val.toFixed(2)}/L for ${formatDisplayDate(newPriceDate)}.`);
+    try {
+      await db.fuelPrices.put({
+        date: newPriceDate,
+        pricePerLitre: Math.round(val * 100) / 100,
+        note: newPriceNote.trim() || undefined,
+      });
+      setNewPriceNote('');
+      onNotify(`Saved ${settings.currencySymbol}${val.toFixed(2)}/L for ${formatDisplayDate(newPriceDate)}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? `Failed to save fuel price: ${err.message}` : 'Failed to save fuel price.');
+    }
   }
 
   async function deleteFuelPriceWeek(week: WeeklyPriceGroup) {
-    await db.fuelPrices.bulkDelete(week.dates);
-    onNotify(`Removed ${week.dates.length} saved date${week.dates.length === 1 ? '' : 's'} for ${week.label}.`);
+    try {
+      await db.fuelPrices.bulkDelete(week.dates);
+      onNotify(`Removed ${week.dates.length} saved date${week.dates.length === 1 ? '' : 's'} for ${week.label}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? `Failed to remove saved prices: ${err.message}` : 'Failed to remove saved prices.');
+    }
   }
 
   async function handleExportBackup() {
-    const payload = await exportBackup();
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `voltsave-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify('Backup JSON downloaded.');
+    try {
+      const payload = await exportBackup();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `voltsave-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify('Backup JSON downloaded.');
+    } catch (err) {
+      onNotify(err instanceof Error ? `Failed to export backup: ${err.message}` : 'Failed to export backup.');
+    }
   }
 
   async function handleImportBackup(e: React.ChangeEvent<HTMLInputElement>) {
@@ -191,9 +207,13 @@ export function SettingsView({
   }
 
   async function handleClearAll() {
-    await clearAllData();
-    setConfirmClear(false);
-    onNotify('All local trip history and saved fuel prices cleared.');
+    try {
+      await clearAllData();
+      setConfirmClear(false);
+      onNotify('All local trip history and saved fuel prices cleared.');
+    } catch (err) {
+      onNotify(err instanceof Error ? `Failed to clear data: ${err.message}` : 'Failed to clear data.');
+    }
   }
 
   const weeklyPrices = groupFuelPricesByWeek(fuelPrices);

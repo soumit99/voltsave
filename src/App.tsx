@@ -33,16 +33,76 @@ export function App() {
   const [view, setView] = useState<AppView>('dashboard');
   const [toast, setToast] = useState<string | null>(null);
   const [storagePersisted, setStoragePersisted] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
+  const [dbTimedOut, setDbTimedOut] = useState(false);
+  const [dbRetryKey, setDbRetryKey] = useState(0);
 
-  const settings = useLiveQuery(() => db.settings.get('default')) ?? DEFAULT_SETTINGS;
-  const trips = useLiveQuery(() => db.trips.toArray()) ?? [];
-  const fuelPrices = useLiveQuery(() => db.fuelPrices.toArray()) ?? [];
+  const settingsQuery = useLiveQuery(() => db.settings.get('default'), [dbRetryKey]);
+  const tripsQuery = useLiveQuery(() => db.trips.toArray(), [dbRetryKey]);
+  const fuelPricesQuery = useLiveQuery(() => db.fuelPrices.toArray(), [dbRetryKey]);
+
+  const settings = settingsQuery ?? DEFAULT_SETTINGS;
+  const trips = tripsQuery ?? [];
+  const fuelPrices = fuelPricesQuery ?? [];
+
+  const isDashboardLoading = tripsQuery === undefined && !dbError && !dbTimedOut;
+  const dashboardLoadError =
+    tripsQuery === undefined
+      ? (dbError ?? (dbTimedOut ? 'Local storage is taking longer than expected to respond.' : null))
+      : null;
 
   useEffect(() => {
-    void ensureDefaultSettings();
-    void requestPersistentStorage().then(({ persisted }) => {
-      setStoragePersisted(persisted);
+    let cancelled = false;
+    let timeoutId: number | undefined;
+
+    const initPromise = db.open().then(() => ensureDefaultSettings());
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = window.setTimeout(() => {
+        reject(new Error('Opening local storage timed out.'));
+      }, 5000);
     });
+
+    void Promise.race([initPromise, timeoutPromise])
+      .then(() => {
+        if (!cancelled) setDbError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDbError(err instanceof Error ? err.message : 'Could not open local IndexedDB storage.');
+        }
+      })
+      .finally(() => {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      });
+
+    void requestPersistentStorage().then(({ persisted }) => {
+      if (!cancelled) setStoragePersisted(persisted);
+    });
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    };
+  }, [dbRetryKey]);
+
+  useEffect(() => {
+    if (tripsQuery !== undefined) {
+      setDbTimedOut(false);
+      setDbError(null);
+      return;
+    }
+    if (dbError) return;
+
+    const timer = window.setTimeout(() => {
+      setDbTimedOut(true);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [tripsQuery, dbError, dbRetryKey]);
+
+  const handleRetryDb = useCallback(() => {
+    setDbError(null);
+    setDbTimedOut(false);
+    setDbRetryKey((k) => k + 1);
   }, []);
 
   const notify = useCallback((msg: string) => {
@@ -100,7 +160,9 @@ export function App() {
             Offline &amp; Private
           </div>
           <p className="sidebar-footer-desc">
-            {trips.length} trip{trips.length === 1 ? '' : 's'} stored locally in IndexedDB.
+            {isDashboardLoading
+              ? 'Loading local IndexedDB…'
+              : `${trips.length} trip${trips.length === 1 ? '' : 's'} stored locally in IndexedDB.`}
             {storagePersisted ? ' Persistent storage is enabled.' : ''}
           </p>
         </div>
@@ -126,6 +188,9 @@ export function App() {
           <DashboardView
             computedTrips={computedTrips}
             settings={settings}
+            isLoading={isDashboardLoading}
+            loadError={dashboardLoadError}
+            onRetry={handleRetryDb}
             onNavigate={setView}
           />
         )}

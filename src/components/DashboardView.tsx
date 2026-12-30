@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Droplet, IndianRupee, Route, Upload, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Droplet, IndianRupee, RefreshCw, Route, Upload, Zap } from 'lucide-react';
 import type { AppSettings, AppView, ComputedTrip } from '../types';
 import { groupTripsByPeriod, summarizeComputedTrips } from '../lib/calculations';
 import { formatCurrency, formatDisplayDate, formatDistance, formatLitres } from '../lib/formatters';
@@ -17,10 +17,20 @@ import { formatCurrency, formatDisplayDate, formatDistance, formatLitres } from 
 interface DashboardViewProps {
   computedTrips: ComputedTrip[];
   settings: AppSettings;
+  isLoading?: boolean;
+  loadError?: string | null;
+  onRetry?: () => void;
   onNavigate: (view: AppView) => void;
 }
 
-export function DashboardView({ computedTrips, settings, onNavigate }: DashboardViewProps) {
+export function DashboardView({
+  computedTrips,
+  settings,
+  isLoading = false,
+  loadError = null,
+  onRetry,
+  onNavigate,
+}: DashboardViewProps) {
   const [granularity, setGranularity] = useState<'weekly' | 'monthly'>('weekly');
   const [rangeFilter, setRangeFilter] = useState<'all' | '30d' | '90d'>('all');
 
@@ -49,6 +59,75 @@ export function DashboardView({ computedTrips, settings, onNavigate }: Dashboard
       })),
     [filteredTrips, granularity]
   );
+
+  if (isLoading) {
+    return (
+      <div>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Savings Dashboard</h1>
+            <p className="page-subtitle">
+              Track how much your {settings.vehicleName || 'EV'} saves compared to a{' '}
+              {settings.petrolMileageKmpl} km/L petrol car.
+            </p>
+          </div>
+        </div>
+
+        <div className="card empty-state" aria-busy="true" aria-live="polite">
+          <div className="spinner" role="status" aria-label="Loading" />
+          <h2 className="empty-title">Loading your savings…</h2>
+          <p className="empty-desc">Reading your saved trips from this device.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError && computedTrips.length === 0) {
+    return (
+      <div>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Savings Dashboard</h1>
+            <p className="page-subtitle">
+              Track how much your {settings.vehicleName || 'EV'} saves compared to a{' '}
+              {settings.petrolMileageKmpl} km/L petrol car.
+            </p>
+          </div>
+        </div>
+
+        <div className="card empty-state" role="alert">
+          <div className="empty-icon" style={{ background: 'var(--amber-50)', color: 'var(--amber-700)' }}>
+            <AlertCircle size={28} />
+          </div>
+          <h2 className="empty-title">Couldn&apos;t load saved trips yet</h2>
+          <p className="empty-desc">
+            {loadError} Close any other open VoltSave tabs and tap Retry, or continue using Upload and Settings.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {onRetry && (
+              <button
+                id="dashboard-retry-btn"
+                type="button"
+                className="btn btn-primary"
+                onClick={onRetry}
+              >
+                <RefreshCw size={16} />
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onNavigate('upload')}
+            >
+              <Upload size={16} />
+              Upload Trip History
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (computedTrips.length === 0) {
     return (
