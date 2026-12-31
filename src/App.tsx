@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CheckCircle2,
@@ -20,6 +20,7 @@ import {
   requestPersistentStorage,
 } from './db';
 import { computeTrips } from './lib/calculations';
+import { consumeSharedTripFile, stripSharedQueryParam } from './lib/shareTarget';
 import type { AppView } from './types';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof LayoutDashboard }[] = [
@@ -36,6 +37,8 @@ export function App() {
   const [dbError, setDbError] = useState<string | null>(null);
   const [dbTimedOut, setDbTimedOut] = useState(false);
   const [dbRetryKey, setDbRetryKey] = useState(0);
+  const [sharedFile, setSharedFile] = useState<{ file: File; id: number } | null>(null);
+  const handledShareRef = useRef(false);
 
   const settingsQuery = useLiveQuery(() => db.settings.get('default'), [dbRetryKey]);
   const tripsQuery = useLiveQuery(() => db.trips.toArray(), [dbRetryKey]);
@@ -98,6 +101,36 @@ export function App() {
     }, 4500);
     return () => window.clearTimeout(timer);
   }, [tripsQuery, dbError, dbRetryKey]);
+
+  useEffect(() => {
+    if (handledShareRef.current) return;
+    const sharedParam = new URLSearchParams(window.location.search).get('shared');
+    if (!sharedParam) return;
+
+    handledShareRef.current = true;
+    const currentUrl = window.location.href;
+    setView('upload');
+    stripSharedQueryParam();
+
+    if (sharedParam === 'error') {
+      setToast("Couldn't read the shared file. Please pick it manually.");
+      return;
+    }
+
+    if (sharedParam === '1') {
+      void consumeSharedTripFile(currentUrl).then(({ file, error }) => {
+        if (file) {
+          setSharedFile({ file, id: Date.now() });
+        } else {
+          setToast(error || 'No shared file found. Please pick it manually.');
+        }
+      });
+    }
+  }, []);
+
+  const clearSharedFile = useCallback(() => {
+    setSharedFile(null);
+  }, []);
 
   const handleRetryDb = useCallback(() => {
     setDbError(null);
@@ -198,6 +231,8 @@ export function App() {
           <UploadView
             settings={settings}
             existingTripIds={existingTripIds}
+            sharedFile={sharedFile}
+            onSharedFileConsumed={clearSharedFile}
             onNavigate={setView}
             onNotify={notify}
           />

@@ -28,9 +28,33 @@ export default defineConfig({
             purpose: 'any maskable',
           },
         ],
+        share_target: {
+          action: './share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            files: [
+              {
+                name: 'file',
+                accept: [
+                  'text/csv',
+                  'application/csv',
+                  'text/comma-separated-values',
+                  'application/vnd.ms-excel',
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                  '.csv',
+                  '.xlsx',
+                  '.xls',
+                ],
+              },
+            ],
+          },
+        },
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^shared$/],
+        importScripts: ['sw-share-target.js'],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

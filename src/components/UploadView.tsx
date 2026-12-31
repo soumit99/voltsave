@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, FileSpreadsheet, RefreshCw, UploadCloud } from 'lucide-react';
 import { db } from '../db';
 import { fetchTodayPetrolPrice, type LivePetrolPrice } from '../lib/fuelPriceApi';
@@ -9,6 +9,8 @@ import type { AppSettings, AppView, ParsedFileResult } from '../types';
 interface UploadViewProps {
   settings: AppSettings;
   existingTripIds: Set<string>;
+  sharedFile?: { file: File; id: number } | null;
+  onSharedFileConsumed?: () => void;
   onNavigate: (view: AppView) => void;
   onNotify: (msg: string) => void;
 }
@@ -16,11 +18,14 @@ interface UploadViewProps {
 export function UploadView({
   settings,
   existingTripIds,
+  sharedFile,
+  onSharedFileConsumed,
   onNavigate,
   onNotify,
 }: UploadViewProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const userEditedPriceRef = useRef(false);
+  const consumedShareIdRef = useRef<number | null>(null);
 
   const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
@@ -69,28 +74,39 @@ export function UploadView({
     [settings.cityLabel, settings.currencySymbol, settings.defaultPetrolPrice]
   );
 
-  async function handleFile(file: File) {
-    setError(null);
-    setLastImportResult(null);
-    setParsing(true);
-    userEditedPriceRef.current = false;
-    setApplyPrice(String(settings.defaultPetrolPrice));
+  const handleFile = useCallback(
+    async (file: File) => {
+      setError(null);
+      setLastImportResult(null);
+      setParsing(true);
+      userEditedPriceRef.current = false;
+      setApplyPrice(String(settings.defaultPetrolPrice));
 
-    try {
-      const result = await parseTripFile(file);
-      if (result.trips.length === 0) {
-        throw new Error('No valid trips found in this file.');
+      try {
+        const result = await parseTripFile(file);
+        if (result.trips.length === 0) {
+          throw new Error('No valid trips found in this file.');
+        }
+        setFileName(file.name);
+        setPreview(result);
+        void loadLivePrice();
+      } catch (err) {
+        setPreview(null);
+        setError(err instanceof Error ? err.message : 'Failed to read file.');
+      } finally {
+        setParsing(false);
       }
-      setFileName(file.name);
-      setPreview(result);
-      void loadLivePrice();
-    } catch (err) {
-      setPreview(null);
-      setError(err instanceof Error ? err.message : 'Failed to read file.');
-    } finally {
-      setParsing(false);
-    }
-  }
+    },
+    [loadLivePrice, settings.defaultPetrolPrice]
+  );
+
+  useEffect(() => {
+    if (!sharedFile || consumedShareIdRef.current === sharedFile.id) return;
+    consumedShareIdRef.current = sharedFile.id;
+    onSharedFileConsumed?.();
+    onNotify(`Loaded shared file: ${sharedFile.file.name}`);
+    void handleFile(sharedFile.file);
+  }, [sharedFile, onSharedFileConsumed, onNotify, handleFile]);
 
   function onFileInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -484,6 +500,10 @@ export function UploadView({
         <p className="card-desc" style={{ marginTop: 6 }}>
           Each trip is uniquely identified by its <strong>Registration Number + Start Date + Start Time</strong>.
           You can safely upload overlapping weekly exports or re-upload an entire month—existing trips will never be double-counted.
+        </p>
+        <p className="card-desc" style={{ marginTop: 8 }}>
+          <strong>Tip:</strong> On Android (after installing VoltSave), you can share a Suzuki Connect{' '}
+          <strong>.csv</strong> or <strong>.xlsx</strong> file directly to <strong>VoltSave</strong> from your Files or Download manager.
         </p>
       </div>
     </div>
