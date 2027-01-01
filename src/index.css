@@ -565,6 +565,17 @@ textarea {
   color: var(--danger-700);
 }
 
+.icon-btn.active {
+  background: var(--emerald-50);
+  color: var(--emerald-700);
+  border-color: var(--emerald-100);
+}
+
+.header-icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
 /* Segmented Control */
 .segmented {
   display: inline-flex;

@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Gauge, TrendingDown, TrendingUp, Zap } from 'lucide-react';
+import { ArrowRight, Gauge, TrendingDown, TrendingUp, Upload, Zap } from 'lucide-react';
 import {
   analyzeSpeedEfficiency,
   type SpeedMetricMode,
@@ -19,11 +19,12 @@ import {
   formatDistance,
   shortenLocation,
 } from '../lib/formatters';
-import type { AppSettings, ComputedTrip } from '../types';
+import type { AppSettings, AppView, ComputedTrip } from '../types';
 
 interface InsightsViewProps {
   computedTrips: ComputedTrip[];
   settings: AppSettings;
+  onNavigate?: (view: AppView) => void;
 }
 
 function TripMiniList({
@@ -67,7 +68,7 @@ function TripMiniList({
   );
 }
 
-export function InsightsView({ computedTrips, settings }: InsightsViewProps) {
+export function InsightsView({ computedTrips, settings, onNavigate }: InsightsViewProps) {
   const [speedMode, setSpeedMode] = useState<SpeedMetricMode>('avg');
   const [minDistanceKm, setMinDistanceKm] = useState<1 | 5>(1);
   const [selectedBandKey, setSelectedBandKey] = useState<string | null>(null);
@@ -108,8 +109,47 @@ export function InsightsView({ computedTrips, settings }: InsightsViewProps) {
     ? [...activeBand.trips].reverse().slice(0, 3)
     : analytics.worstTrips;
 
+  if (computedTrips.length === 0) {
+    return (
+      <div className="stack">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Speed Insights</h1>
+            <p className="page-subtitle">Find the speed band where your EV runs most efficiently.</p>
+          </div>
+        </div>
+        <div className="card empty-state">
+          <div className="empty-icon">
+            <Gauge size={26} />
+          </div>
+          <h2 className="card-title">No trips yet</h2>
+          <p className="card-desc">
+            Upload your Suzuki Connect CSV or Excel trip history to see speed efficiency insights.
+          </p>
+          {onNavigate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onNavigate('upload')}
+            >
+              <Upload size={16} />
+              Upload Trip History
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="stack">
+      <div className="page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h1 className="page-title">Speed Insights</h1>
+          <p className="page-subtitle">Find the speed band where your EV runs most efficiently.</p>
+        </div>
+      </div>
+
       {/* Controls */}
       <div className="routes-meta-bar">
         <div className="segmented" role="group" aria-label="Speed metric">

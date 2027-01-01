@@ -91,4 +91,4 @@ export interface BackupPayload {
   routeMeta?: RouteMetaMap;
 }
 
-export type AppView = 'dashboard' | 'upload' | 'trips' | 'settings';
+export type AppView = 'dashboard' | 'upload' | 'trips' | 'insights' | 'settings';

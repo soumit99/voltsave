@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CheckCircle2,
+  Gauge,
   LayoutDashboard,
   List,
   Settings,
@@ -10,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
+import { InsightsView } from './components/InsightsView';
 import { SettingsView } from './components/SettingsView';
 import { TripsView, type TripsOpenIntent } from './components/TripsView';
 import { UploadView } from './components/UploadView';
@@ -34,7 +36,7 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof LayoutDashboard }[] 
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'upload', label: 'Upload', icon: UploadCloud },
   { id: 'trips', label: 'Trips', icon: List },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'insights', label: 'Insights', icon: Gauge },
 ];
 
 export function App() {
@@ -147,8 +149,7 @@ export function App() {
   }, []);
 
   const handleOpenInsights = useCallback(() => {
-    setTripsIntent({ mode: 'insights', routeKey: null, nonce: Date.now() });
-    setView('trips');
+    setView('insights');
   }, []);
 
   const handleSaveRouteMeta = useCallback((routeKey: string, next: RouteMeta) => {
@@ -219,6 +220,16 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <button
+            id="nav-settings"
+            type="button"
+            className={`nav-item ${view === 'settings' ? 'active' : ''}`}
+            onClick={() => setView('settings')}
+            style={{ width: '100%', marginBottom: 6 }}
+          >
+            <Settings size={17} />
+            Settings
+          </button>
           <div className="sidebar-footer-title">
             <ShieldCheck size={15} color="#0F6B4F" />
             Offline &amp; Private
@@ -243,7 +254,16 @@ export function App() {
             <span className="brand-sub">{settings.vehicleName || 'EV'} vs {settings.petrolMileageKmpl} km/L</span>
           </div>
         </div>
-        <span className="badge badge-emerald">Offline</span>
+        <button
+          id="header-settings-btn"
+          type="button"
+          className={`icon-btn header-icon-btn ${view === 'settings' ? 'active' : ''}`}
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => setView('settings')}
+        >
+          <Settings size={17} />
+        </button>
       </header>
 
       {/* Main Content */}
@@ -281,6 +301,13 @@ export function App() {
             onOpenIntentHandled={clearTripsIntent}
             onNavigate={setView}
             onNotify={notify}
+          />
+        )}
+        {view === 'insights' && (
+          <InsightsView
+            computedTrips={computedTrips}
+            settings={settings}
+            onNavigate={setView}
           />
         )}
         {view === 'settings' && (
