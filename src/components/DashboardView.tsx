@@ -9,9 +9,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertCircle, ArrowRight, Droplet, IndianRupee, RefreshCw, Route, Upload, Zap } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  ArrowRight,
+  Droplet,
+  IndianRupee,
+  RefreshCw,
+  Route,
+  Upload,
+  Zap,
+} from 'lucide-react';
 import type { AppSettings, AppView, ComputedTrip } from '../types';
 import { groupTripsByPeriod, summarizeComputedTrips } from '../lib/calculations';
+import { clusterTripsIntoRoutes } from '../lib/routes';
 import { formatCurrency, formatDisplayDate, formatDistance, formatLitres } from '../lib/formatters';
 
 interface DashboardViewProps {
@@ -20,6 +31,7 @@ interface DashboardViewProps {
   isLoading?: boolean;
   loadError?: string | null;
   onRetry?: () => void;
+  onOpenRoute?: (routeKey: string | null) => void;
   onNavigate: (view: AppView) => void;
 }
 
@@ -29,6 +41,7 @@ export function DashboardView({
   isLoading = false,
   loadError = null,
   onRetry,
+  onOpenRoute,
   onNavigate,
 }: DashboardViewProps) {
   const [granularity, setGranularity] = useState<'weekly' | 'monthly'>('weekly');
@@ -48,6 +61,10 @@ export function DashboardView({
   }, [computedTrips, rangeFilter]);
 
   const summary = useMemo(() => summarizeComputedTrips(filteredTrips), [filteredTrips]);
+  const topRoute = useMemo(() => {
+    const { routes } = clusterTripsIntoRoutes(filteredTrips, { minDistanceKm: 1 });
+    return routes[0] ?? null;
+  }, [filteredTrips]);
   const chartData = useMemo(
     () =>
       groupTripsByPeriod(filteredTrips, granularity).map((p) => ({
@@ -319,6 +336,50 @@ export function DashboardView({
           <div className="kpi-sub">Per litre ({settings.cityLabel || 'Local'})</div>
         </div>
       </section>
+
+      {/* Top Route Highlight */}
+      {topRoute && (
+        <section className="card top-route-card" aria-label="Most frequent route">
+          <div className="top-route-info">
+            <span className="kpi-label" style={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '0.72rem' }}>
+              Most Frequent Route
+            </span>
+            <div className="top-route-title">
+              <span>{topRoute.endpointA.label}</span>
+              <ArrowLeftRight size={15} color="#0F6B4F" />
+              <span>{topRoute.endpointB.label}</span>
+            </div>
+            <p className="card-desc" style={{ margin: 0 }}>
+              {topRoute.tripCount} trips ({topRoute.outbound.tripCount}↑ {topRoute.returnLeg.tripCount}↓) ·{' '}
+              <strong className="text-emerald tabular">
+                {formatCurrency(topRoute.totalNetSavings, sym)} saved
+              </strong>
+              {topRoute.efficiencyDeltaPct !== null && topRoute.efficiencyDeltaPct > 0 && topRoute.moreEfficientLeg
+                ? ` · ${topRoute.moreEfficientLeg === 'return' ? 'Return' : 'Outbound'} leg +${topRoute.efficiencyDeltaPct.toFixed(1)}% efficient`
+                : ''}
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              id="dashboard-top-route-btn"
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onOpenRoute?.(topRoute.routeKey)}
+            >
+              View Route
+              <ArrowRight size={14} />
+            </button>
+            <button
+              id="dashboard-all-routes-btn"
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onOpenRoute?.(null)}
+            >
+              All Routes
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Chart + Summary */}
       <div className="two-col">

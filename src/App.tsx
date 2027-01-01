@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
 import { SettingsView } from './components/SettingsView';
-import { TripsView } from './components/TripsView';
+import { TripsView, type TripsOpenIntent } from './components/TripsView';
 import { UploadView } from './components/UploadView';
 import {
   DEFAULT_SETTINGS,
@@ -38,6 +38,7 @@ export function App() {
   const [dbTimedOut, setDbTimedOut] = useState(false);
   const [dbRetryKey, setDbRetryKey] = useState(0);
   const [sharedFile, setSharedFile] = useState<{ file: File; id: number } | null>(null);
+  const [tripsIntent, setTripsIntent] = useState<TripsOpenIntent | null>(null);
   const handledShareRef = useRef(false);
 
   const settingsQuery = useLiveQuery(() => db.settings.get('default'), [dbRetryKey]);
@@ -132,6 +133,15 @@ export function App() {
     setSharedFile(null);
   }, []);
 
+  const handleOpenRoute = useCallback((routeKey: string | null) => {
+    setTripsIntent({ mode: 'routes', routeKey, nonce: Date.now() });
+    setView('trips');
+  }, []);
+
+  const clearTripsIntent = useCallback(() => {
+    setTripsIntent(null);
+  }, []);
+
   const handleRetryDb = useCallback(() => {
     setDbError(null);
     setDbTimedOut(false);
@@ -224,6 +234,7 @@ export function App() {
             isLoading={isDashboardLoading}
             loadError={dashboardLoadError}
             onRetry={handleRetryDb}
+            onOpenRoute={handleOpenRoute}
             onNavigate={setView}
           />
         )}
@@ -241,6 +252,8 @@ export function App() {
           <TripsView
             computedTrips={computedTrips}
             settings={settings}
+            openIntent={tripsIntent}
+            onOpenIntentHandled={clearTripsIntent}
             onNavigate={setView}
             onNotify={notify}
           />

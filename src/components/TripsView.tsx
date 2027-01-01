@@ -8,20 +8,48 @@ import {
   formatShortTime,
   shortenLocation,
 } from '../lib/formatters';
+import { clusterTripsIntoRoutes } from '../lib/routes';
+import { RouteDetailView } from './RouteDetailView';
+import { RoutesView } from './RoutesView';
 import type { AppSettings, AppView, ComputedTrip } from '../types';
+
+export interface TripsOpenIntent {
+  mode: 'trips' | 'routes';
+  routeKey: string | null;
+  nonce: number;
+}
 
 interface TripsViewProps {
   computedTrips: ComputedTrip[];
   settings: AppSettings;
+  openIntent?: TripsOpenIntent | null;
+  onOpenIntentHandled?: () => void;
   onNavigate: (view: AppView) => void;
   onNotify: (msg: string) => void;
 }
 
-export function TripsView({ computedTrips, settings, onNavigate, onNotify }: TripsViewProps) {
+export function TripsView({
+  computedTrips,
+  settings,
+  openIntent,
+  onOpenIntentHandled,
+  onNavigate,
+  onNotify,
+}: TripsViewProps) {
+  const [mode, setMode] = useState<'trips' | 'routes'>('trips');
+  const [selectedRouteKey, setSelectedRouteKey] = useState<string | null>(null);
+  const [hideShortTrips, setHideShortTrips] = useState(true);
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'distance' | 'savings'>('date');
   const [pageSize, setPageSize] = useState(40);
   const [pendingDeleteTrip, setPendingDeleteTrip] = useState<ComputedTrip | null>(null);
+
+  useEffect(() => {
+    if (!openIntent) return;
+    setMode(openIntent.mode);
+    setSelectedRouteKey(openIntent.routeKey);
+    onOpenIntentHandled?.();
+  }, [openIntent, onOpenIntentHandled]);
 
   useEffect(() => {
     if (!pendingDeleteTrip) return;
@@ -31,6 +59,20 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [pendingDeleteTrip]);
+
+  const clusterResult = useMemo(
+    () => clusterTripsIntoRoutes(computedTrips, { minDistanceKm: hideShortTrips ? 1 : 0 }),
+    [computedTrips, hideShortTrips]
+  );
+
+  const selectedRoute = useMemo(() => {
+    if (!selectedRouteKey) return null;
+    return (
+      clusterResult.routes.find((r) => r.routeKey === selectedRouteKey) ??
+      clusterResult.localRoutes.find((r) => r.routeKey === selectedRouteKey) ??
+      null
+    );
+  }, [clusterResult, selectedRouteKey]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -87,21 +129,68 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
     );
   }
 
+  if (mode === 'routes' && selectedRoute) {
+    return (
+      <RouteDetailView
+        route={selectedRoute}
+        settings={settings}
+        onBack={() => setSelectedRouteKey(null)}
+        onNotify={onNotify}
+      />
+    );
+  }
+
   return (
     <div className="stack">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="page-title">Trip Log</h1>
+          <h1 className="page-title">{mode === 'routes' ? 'Routes' : 'Trip Log'}</h1>
           <p className="page-subtitle">
-            {filtered.length} trip{filtered.length === 1 ? '' : 's'} ·{' '}
-            {formatCurrency(
-              filtered.reduce((s, t) => s + t.netSavings, 0),
-              sym
-            )}{' '}
-            saved
+            {mode === 'routes'
+              ? `${clusterResult.routes.length} route${clusterResult.routes.length === 1 ? '' : 's'} · ${clusterResult.localRoutes.length} local cluster${clusterResult.localRoutes.length === 1 ? '' : 's'}`
+              : `${filtered.length} trip${filtered.length === 1 ? '' : 's'} · ${formatCurrency(
+                  filtered.reduce((s, t) => s + t.netSavings, 0),
+                  sym
+                )} saved`}
           </p>
         </div>
+
+        <div className="segmented" role="group" aria-label="Trip view mode">
+          <button
+            id="trips-mode-list"
+            type="button"
+            className={mode === 'trips' ? 'active' : ''}
+            onClick={() => {
+              setMode('trips');
+              setSelectedRouteKey(null);
+            }}
+          >
+            All Trips
+          </button>
+          <button
+            id="trips-mode-routes"
+            type="button"
+            className={mode === 'routes' ? 'active' : ''}
+            onClick={() => {
+              setMode('routes');
+              setSelectedRouteKey(null);
+            }}
+          >
+            Routes
+          </button>
+        </div>
       </div>
+
+      {mode === 'routes' ? (
+        <RoutesView
+          clusterResult={clusterResult}
+          settings={settings}
+          hideShortTrips={hideShortTrips}
+          onToggleHideShortTrips={() => setHideShortTrips((v) => !v)}
+          onSelectRoute={(key) => setSelectedRouteKey(key)}
+        />
+      ) : (
+        <>
 
       <div className="toolbar">
         <div className="search-box">
@@ -321,6 +410,8 @@ export function TripsView({ computedTrips, settings, onNavigate, onNotify }: Tri
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
