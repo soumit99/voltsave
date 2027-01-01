@@ -1,3 +1,5 @@
+import type { RouteMetaMap } from './lib/routeMeta';
+
 export interface VehicleMeta {
   username?: string;
   modelName?: string;
@@ -86,6 +88,7 @@ export interface BackupPayload {
   fuelPrices: FuelPriceEntry[];
   trips: TripRecord[];
   importBatches: ImportBatch[];
+  routeMeta?: RouteMetaMap;
 }
 
 export type AppView = 'dashboard' | 'upload' | 'trips' | 'settings';

@@ -14,7 +14,9 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Droplet,
+  Gauge,
   IndianRupee,
+  Pin,
   RefreshCw,
   Route,
   Upload,
@@ -22,26 +24,36 @@ import {
 } from 'lucide-react';
 import type { AppSettings, AppView, ComputedTrip } from '../types';
 import { groupTripsByPeriod, summarizeComputedTrips } from '../lib/calculations';
+import {
+  findPinnedRouteKey,
+  ROUTE_TAG_LABELS,
+  type RouteMetaMap,
+} from '../lib/routeMeta';
 import { clusterTripsIntoRoutes } from '../lib/routes';
+import { analyzeSpeedEfficiency } from '../lib/speedAnalytics';
 import { formatCurrency, formatDisplayDate, formatDistance, formatLitres } from '../lib/formatters';
 
 interface DashboardViewProps {
   computedTrips: ComputedTrip[];
   settings: AppSettings;
+  routeMetaMap: RouteMetaMap;
   isLoading?: boolean;
   loadError?: string | null;
   onRetry?: () => void;
   onOpenRoute?: (routeKey: string | null) => void;
+  onOpenInsights?: () => void;
   onNavigate: (view: AppView) => void;
 }
 
 export function DashboardView({
   computedTrips,
   settings,
+  routeMetaMap,
   isLoading = false,
   loadError = null,
   onRetry,
   onOpenRoute,
+  onOpenInsights,
   onNavigate,
 }: DashboardViewProps) {
   const [granularity, setGranularity] = useState<'weekly' | 'monthly'>('weekly');
@@ -61,10 +73,30 @@ export function DashboardView({
   }, [computedTrips, rangeFilter]);
 
   const summary = useMemo(() => summarizeComputedTrips(filteredTrips), [filteredTrips]);
-  const topRoute = useMemo(() => {
-    const { routes } = clusterTripsIntoRoutes(filteredTrips, { minDistanceKm: 1 });
-    return routes[0] ?? null;
-  }, [filteredTrips]);
+  const featuredRouteInfo = useMemo(() => {
+    const { routes, localRoutes } = clusterTripsIntoRoutes(filteredTrips, { minDistanceKm: 1 });
+    const pinnedKey = findPinnedRouteKey(routeMetaMap);
+    if (pinnedKey) {
+      const pinned =
+        routes.find((r) => r.routeKey === pinnedKey) ??
+        localRoutes.find((r) => r.routeKey === pinnedKey);
+      if (pinned) {
+        return { route: pinned, isPinned: true };
+      }
+    }
+    return routes[0] ? { route: routes[0], isPinned: false } : null;
+  }, [filteredTrips, routeMetaMap]);
+
+  const speedSummary = useMemo(
+    () =>
+      analyzeSpeedEfficiency(filteredTrips, {
+        mode: 'avg',
+        minDistanceKm: 1,
+        electricityRatePerKwh: settings.electricityRatePerKwh,
+      }),
+    [filteredTrips, settings.electricityRatePerKwh]
+  );
+
   const chartData = useMemo(
     () =>
       groupTripsByPeriod(filteredTrips, granularity).map((p) => ({
@@ -337,47 +369,131 @@ export function DashboardView({
         </div>
       </section>
 
-      {/* Top Route Highlight */}
-      {topRoute && (
-        <section className="card top-route-card" aria-label="Most frequent route">
-          <div className="top-route-info">
-            <span className="kpi-label" style={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '0.72rem' }}>
-              Most Frequent Route
-            </span>
-            <div className="top-route-title">
-              <span>{topRoute.endpointA.label}</span>
-              <ArrowLeftRight size={15} color="#0F6B4F" />
-              <span>{topRoute.endpointB.label}</span>
+      {/* Highlights: Featured Route + Speed Sweet Spot */}
+      {(featuredRouteInfo || speedSummary.eligibleTripCount > 0) && (
+        <section className="highlight-grid" aria-label="Route and speed highlights">
+          {featuredRouteInfo && (() => {
+            const { route, isPinned } = featuredRouteInfo;
+            const meta = routeMetaMap[route.routeKey];
+            return (
+              <div className="card top-route-card" aria-label={isPinned ? 'Pinned route' : 'Most frequent route'}>
+                <div className="top-route-info">
+                  <span
+                    className="kpi-label"
+                    style={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '0.72rem' }}
+                  >
+                    {isPinned ? (
+                      <>
+                        <Pin size={12} color="#0F6B4F" />
+                        Pinned Route
+                      </>
+                    ) : (
+                      'Most Frequent Route'
+                    )}
+                  </span>
+                  <div className="top-route-title">
+                    {meta?.customName ? (
+                      <span>{meta.customName}</span>
+                    ) : route.isLocalLoop ? (
+                      <span>{route.endpointA.label}</span>
+                    ) : (
+                      <>
+                        <span>{route.endpointA.label}</span>
+                        <ArrowLeftRight size={15} color="#0F6B4F" />
+                        <span>{route.endpointB.label}</span>
+                      </>
+                    )}
+                    {meta?.tag && (
+                      <span
+                        className="badge badge-emerald"
+                        style={{ padding: '1px 7px', fontSize: '0.68rem' }}
+                      >
+                        {ROUTE_TAG_LABELS[meta.tag]}
+                      </span>
+                    )}
+                  </div>
+                  <p className="card-desc" style={{ margin: 0 }}>
+                    {route.tripCount} trip{route.tripCount === 1 ? '' : 's'}
+                    {!route.isLocalLoop
+                      ? ` (${route.outbound.tripCount}↑ ${route.returnLeg.tripCount}↓)`
+                      : ' (local)'}{' '}
+                    ·{' '}
+                    <strong className="text-emerald tabular">
+                      {formatCurrency(route.totalNetSavings, sym)} saved
+                    </strong>
+                    {route.efficiencyDeltaPct !== null &&
+                    route.efficiencyDeltaPct > 0 &&
+                    route.moreEfficientLeg
+                      ? ` · ${route.moreEfficientLeg === 'return' ? 'Return' : 'Outbound'} +${route.efficiencyDeltaPct.toFixed(1)}%`
+                      : ''}
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    id="dashboard-top-route-btn"
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onOpenRoute?.(route.routeKey)}
+                  >
+                    View Route
+                    <ArrowRight size={14} />
+                  </button>
+                  <button
+                    id="dashboard-all-routes-btn"
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onOpenRoute?.(null)}
+                  >
+                    All Routes
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {speedSummary.eligibleTripCount > 0 && (
+            <div className="card top-route-card" aria-label="Efficiency sweet spot">
+              <div className="top-route-info">
+                <span
+                  className="kpi-label"
+                  style={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '0.72rem' }}
+                >
+                  <Gauge size={13} color="#0F6B4F" />
+                  Efficiency Sweet Spot
+                </span>
+                {speedSummary.sweetSpotBand &&
+                speedSummary.sweetSpotBand.weightedEfficiencyKmPerKwh !== null ? (
+                  <>
+                    <div className="top-route-title tabular">
+                      {speedSummary.sweetSpotBand.shortLabel} km/h ·{' '}
+                      {speedSummary.sweetSpotBand.weightedEfficiencyKmPerKwh.toFixed(2)} km/kWh
+                    </div>
+                    <p className="card-desc" style={{ margin: 0 }}>
+                      {speedSummary.sweetSpotAdvantagePct !== null && speedSummary.worstBand
+                        ? `+${speedSummary.sweetSpotAdvantagePct.toFixed(1)}% better than ${speedSummary.worstBand.shortLabel} km/h`
+                        : `${speedSummary.sweetSpotBand.tripCount} trips in best band`}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="top-route-title">Explore Speed Insights</div>
+                    <p className="card-desc" style={{ margin: 0 }}>
+                      See efficiency across city crawl, cruising, and highway speeds.
+                    </p>
+                  </>
+                )}
+              </div>
+              <button
+                id="dashboard-insights-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onOpenInsights?.()}
+              >
+                Explore Insights
+                <ArrowRight size={14} />
+              </button>
             </div>
-            <p className="card-desc" style={{ margin: 0 }}>
-              {topRoute.tripCount} trips ({topRoute.outbound.tripCount}↑ {topRoute.returnLeg.tripCount}↓) ·{' '}
-              <strong className="text-emerald tabular">
-                {formatCurrency(topRoute.totalNetSavings, sym)} saved
-              </strong>
-              {topRoute.efficiencyDeltaPct !== null && topRoute.efficiencyDeltaPct > 0 && topRoute.moreEfficientLeg
-                ? ` · ${topRoute.moreEfficientLeg === 'return' ? 'Return' : 'Outbound'} leg +${topRoute.efficiencyDeltaPct.toFixed(1)}% efficient`
-                : ''}
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              id="dashboard-top-route-btn"
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => onOpenRoute?.(topRoute.routeKey)}
-            >
-              View Route
-              <ArrowRight size={14} />
-            </button>
-            <button
-              id="dashboard-all-routes-btn"
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onOpenRoute?.(null)}
-            >
-              All Routes
-            </button>
-          </div>
+          )}
         </section>
       )}
 

@@ -17,6 +17,7 @@ interface SettingsViewProps {
   fuelPrices: FuelPriceEntry[];
   tripCount: number;
   storagePersisted: boolean;
+  onRouteMetaChanged?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -97,6 +98,7 @@ export function SettingsView({
   fuelPrices,
   tripCount,
   storagePersisted,
+  onRouteMetaChanged,
   onNotify,
 }: SettingsViewProps) {
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -198,8 +200,13 @@ export function SettingsView({
       const text = await file.text();
       const parsed = JSON.parse(text) as unknown;
       const result = await importBackup(parsed, 'merge');
+      onRouteMetaChanged?.();
+      const routeSuffix =
+        result.routeMetaImported > 0
+          ? `, and ${result.routeMetaImported} saved route label${result.routeMetaImported === 1 ? '' : 's'}`
+          : '';
       onNotify(
-        `Restored ${result.tripsAdded} trips and ${result.pricesImported} fuel price entries.`
+        `Restored ${result.tripsAdded} trips, ${result.pricesImported} fuel price entries${routeSuffix}.`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Invalid JSON backup file.');
@@ -209,6 +216,7 @@ export function SettingsView({
   async function handleClearAll() {
     try {
       await clearAllData();
+      onRouteMetaChanged?.();
       setConfirmClear(false);
       onNotify('All local trip history and saved fuel prices cleared.');
     } catch (err) {

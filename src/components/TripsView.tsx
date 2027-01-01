@@ -9,12 +9,14 @@ import {
   shortenLocation,
 } from '../lib/formatters';
 import { clusterTripsIntoRoutes } from '../lib/routes';
+import type { RouteMeta, RouteMetaMap } from '../lib/routeMeta';
+import { InsightsView } from './InsightsView';
 import { RouteDetailView } from './RouteDetailView';
 import { RoutesView } from './RoutesView';
 import type { AppSettings, AppView, ComputedTrip } from '../types';
 
 export interface TripsOpenIntent {
-  mode: 'trips' | 'routes';
+  mode: 'trips' | 'routes' | 'insights';
   routeKey: string | null;
   nonce: number;
 }
@@ -22,6 +24,8 @@ export interface TripsOpenIntent {
 interface TripsViewProps {
   computedTrips: ComputedTrip[];
   settings: AppSettings;
+  routeMetaMap: RouteMetaMap;
+  onSaveRouteMeta: (routeKey: string, next: RouteMeta) => void;
   openIntent?: TripsOpenIntent | null;
   onOpenIntentHandled?: () => void;
   onNavigate: (view: AppView) => void;
@@ -31,12 +35,14 @@ interface TripsViewProps {
 export function TripsView({
   computedTrips,
   settings,
+  routeMetaMap,
+  onSaveRouteMeta,
   openIntent,
   onOpenIntentHandled,
   onNavigate,
   onNotify,
 }: TripsViewProps) {
-  const [mode, setMode] = useState<'trips' | 'routes'>('trips');
+  const [mode, setMode] = useState<'trips' | 'routes' | 'insights'>('trips');
   const [selectedRouteKey, setSelectedRouteKey] = useState<string | null>(null);
   const [hideShortTrips, setHideShortTrips] = useState(true);
   const [query, setQuery] = useState('');
@@ -134,6 +140,8 @@ export function TripsView({
       <RouteDetailView
         route={selectedRoute}
         settings={settings}
+        routeMeta={routeMetaMap[selectedRoute.routeKey]}
+        onSaveMeta={onSaveRouteMeta}
         onBack={() => setSelectedRouteKey(null)}
         onNotify={onNotify}
       />
@@ -144,14 +152,18 @@ export function TripsView({
     <div className="stack">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="page-title">{mode === 'routes' ? 'Routes' : 'Trip Log'}</h1>
+          <h1 className="page-title">
+            {mode === 'routes' ? 'Routes' : mode === 'insights' ? 'Speed Insights' : 'Trip Log'}
+          </h1>
           <p className="page-subtitle">
             {mode === 'routes'
               ? `${clusterResult.routes.length} route${clusterResult.routes.length === 1 ? '' : 's'} · ${clusterResult.localRoutes.length} local cluster${clusterResult.localRoutes.length === 1 ? '' : 's'}`
-              : `${filtered.length} trip${filtered.length === 1 ? '' : 's'} · ${formatCurrency(
-                  filtered.reduce((s, t) => s + t.netSavings, 0),
-                  sym
-                )} saved`}
+              : mode === 'insights'
+                ? 'Find the speed band where your EV runs most efficiently.'
+                : `${filtered.length} trip${filtered.length === 1 ? '' : 's'} · ${formatCurrency(
+                    filtered.reduce((s, t) => s + t.netSavings, 0),
+                    sym
+                  )} saved`}
           </p>
         </div>
 
@@ -178,6 +190,17 @@ export function TripsView({
           >
             Routes
           </button>
+          <button
+            id="trips-mode-insights"
+            type="button"
+            className={mode === 'insights' ? 'active' : ''}
+            onClick={() => {
+              setMode('insights');
+              setSelectedRouteKey(null);
+            }}
+          >
+            Insights
+          </button>
         </div>
       </div>
 
@@ -185,10 +208,13 @@ export function TripsView({
         <RoutesView
           clusterResult={clusterResult}
           settings={settings}
+          routeMetaMap={routeMetaMap}
           hideShortTrips={hideShortTrips}
           onToggleHideShortTrips={() => setHideShortTrips((v) => !v)}
           onSelectRoute={(key) => setSelectedRouteKey(key)}
         />
+      ) : mode === 'insights' ? (
+        <InsightsView computedTrips={computedTrips} settings={settings} />
       ) : (
         <>
 

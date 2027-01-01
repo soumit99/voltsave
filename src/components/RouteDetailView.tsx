@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
+  Pencil,
+  Pin,
   Repeat,
   Trash2,
   TrendingUp,
@@ -16,12 +18,20 @@ import {
   formatShortTime,
   shortenLocation,
 } from '../lib/formatters';
+import {
+  ROUTE_TAG_LABELS,
+  ROUTE_TAGS,
+  type RouteMeta,
+  type RouteTag,
+} from '../lib/routeMeta';
 import { formatDurationMinutes, type RouteCluster, type RouteLegMetrics } from '../lib/routes';
 import type { AppSettings, ComputedTrip } from '../types';
 
 interface RouteDetailViewProps {
   route: RouteCluster;
   settings: AppSettings;
+  routeMeta?: RouteMeta;
+  onSaveMeta: (routeKey: string, next: RouteMeta) => void;
   onBack: () => void;
   onNotify: (msg: string) => void;
 }
@@ -88,18 +98,56 @@ function LegCard({
   );
 }
 
-export function RouteDetailView({ route, settings, onBack, onNotify }: RouteDetailViewProps) {
+export function RouteDetailView({
+  route,
+  settings,
+  routeMeta,
+  onSaveMeta,
+  onBack,
+  onNotify,
+}: RouteDetailViewProps) {
   const [pendingDeleteTrip, setPendingDeleteTrip] = useState<ComputedTrip | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftTag, setDraftTag] = useState<RouteTag | undefined>(undefined);
+  const [draftPinned, setDraftPinned] = useState(false);
   const sym = settings.currencySymbol;
 
   useEffect(() => {
-    if (!pendingDeleteTrip) return;
+    if (!pendingDeleteTrip && !editOpen) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setPendingDeleteTrip(null);
+      if (e.key === 'Escape') {
+        setPendingDeleteTrip(null);
+        setEditOpen(false);
+      }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingDeleteTrip]);
+  }, [pendingDeleteTrip, editOpen]);
+
+  function openEditModal() {
+    setDraftName(routeMeta?.customName ?? '');
+    setDraftTag(routeMeta?.tag);
+    setDraftPinned(Boolean(routeMeta?.pinned));
+    setEditOpen(true);
+  }
+
+  function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    onSaveMeta(route.routeKey, {
+      customName: draftName.trim() || undefined,
+      tag: draftTag,
+      pinned: draftPinned || undefined,
+    });
+    setEditOpen(false);
+    onNotify('Route details saved.');
+  }
+
+  function handleResetEdit() {
+    onSaveMeta(route.routeKey, {});
+    setEditOpen(false);
+    onNotify('Route reset to automatic name.');
+  }
 
   async function confirmDeleteTrip() {
     if (!pendingDeleteTrip) return;
@@ -112,6 +160,10 @@ export function RouteDetailView({ route, settings, onBack, onNotify }: RouteDeta
       onNotify(err instanceof Error ? `Could not remove trip: ${err.message}` : 'Could not remove trip.');
     }
   }
+
+  const autoTitle = route.isLocalLoop
+    ? route.endpointA.label
+    : `${route.endpointA.label} ↔ ${route.endpointB.label}`;
 
   const insightText = (() => {
     if (route.isLocalLoop) {
@@ -155,14 +207,24 @@ export function RouteDetailView({ route, settings, onBack, onNotify }: RouteDeta
 
         <div className="page-header" style={{ marginBottom: 0 }}>
           <div>
-            <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              {route.isLocalLoop ? (
+            <h1
+              className="page-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+            >
+              {routeMeta?.customName ? (
                 <>
+                  {routeMeta.pinned && <Pin size={18} color="#0F6B4F" />}
+                  <span>{routeMeta.customName}</span>
+                </>
+              ) : route.isLocalLoop ? (
+                <>
+                  {routeMeta?.pinned && <Pin size={18} color="#0F6B4F" />}
                   <Repeat size={20} color="#0F6B4F" />
                   <span>{route.endpointA.label}</span>
                 </>
               ) : (
                 <>
+                  {routeMeta?.pinned && <Pin size={18} color="#0F6B4F" />}
                   <span>{route.endpointA.label}</span>
                   <ArrowLeftRight size={18} color="#0F6B4F" />
                   <span>{route.endpointB.label}</span>
@@ -170,11 +232,26 @@ export function RouteDetailView({ route, settings, onBack, onNotify }: RouteDeta
               )}
             </h1>
             <p className="page-subtitle">
+              {routeMeta?.customName ? `${autoTitle} · ` : ''}
               {pinText} · {route.tripCount} trip{route.tripCount === 1 ? '' : 's'} ·{' '}
               {formatDistance(route.totalDistanceKm)}
             </p>
           </div>
-          {route.isSmallSample && <span className="badge badge-neutral">Small sample</span>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {routeMeta?.tag && (
+              <span className="badge badge-emerald">{ROUTE_TAG_LABELS[routeMeta.tag]}</span>
+            )}
+            {route.isSmallSample && <span className="badge badge-neutral">Small sample</span>}
+            <button
+              id="route-detail-edit-btn"
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={openEditModal}
+            >
+              <Pencil size={14} />
+              Edit
+            </button>
+          </div>
         </div>
       </div>
 
@@ -356,6 +433,96 @@ export function RouteDetailView({ route, settings, onBack, onNotify }: RouteDeta
         </div>
       </div>
 
+      {/* Edit Route Modal */}
+      {editOpen && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setEditOpen(false)}>
+          <form
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-route-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEdit}
+          >
+            <h2 id="edit-route-modal-title" className="modal-title">
+              Edit Route
+            </h2>
+
+            <div className="field">
+              <label htmlFor="route-custom-name">Custom Name</label>
+              <input
+                id="route-custom-name"
+                type="text"
+                className="input"
+                placeholder={autoTitle}
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                maxLength={60}
+              />
+              <p className="field-hint">Leave blank to use the automatic locality name.</p>
+            </div>
+
+            <div className="field">
+              <label>Tag</label>
+              <div className="chip-row">
+                <button
+                  type="button"
+                  className={`filter-chip ${draftTag === undefined ? 'active' : ''}`}
+                  onClick={() => setDraftTag(undefined)}
+                >
+                  None
+                </button>
+                {ROUTE_TAGS.map((tag) => (
+                  <button
+                    key={tag}
+                    id={`route-tag-option-${tag}`}
+                    type="button"
+                    className={`filter-chip ${draftTag === tag ? 'active' : ''}`}
+                    onClick={() => setDraftTag(tag)}
+                  >
+                    {ROUTE_TAG_LABELS[tag]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="toggle-row">
+              <span>Pin to Dashboard</span>
+              <input
+                id="route-pin-checkbox"
+                type="checkbox"
+                checked={draftPinned}
+                onChange={(e) => setDraftPinned(e.target.checked)}
+              />
+            </label>
+
+            <div className="modal-actions" style={{ justifyContent: 'space-between' }}>
+              <button
+                id="route-reset-meta-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleResetEdit}
+              >
+                Reset
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button id="route-save-meta-btn" type="submit" className="btn btn-primary btn-sm">
+                  Save
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Trip Confirmation Modal */}
       {pendingDeleteTrip && (
         <div
           className="modal-backdrop"

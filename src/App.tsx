@@ -20,6 +20,13 @@ import {
   requestPersistentStorage,
 } from './db';
 import { computeTrips } from './lib/calculations';
+import {
+  loadRouteMetaMap,
+  saveRouteMetaMap,
+  updateRouteMetaEntry,
+  type RouteMeta,
+  type RouteMetaMap,
+} from './lib/routeMeta';
 import { consumeSharedTripFile, stripSharedQueryParam } from './lib/shareTarget';
 import type { AppView } from './types';
 
@@ -39,6 +46,7 @@ export function App() {
   const [dbRetryKey, setDbRetryKey] = useState(0);
   const [sharedFile, setSharedFile] = useState<{ file: File; id: number } | null>(null);
   const [tripsIntent, setTripsIntent] = useState<TripsOpenIntent | null>(null);
+  const [routeMetaMap, setRouteMetaMap] = useState<RouteMetaMap>(() => loadRouteMetaMap());
   const handledShareRef = useRef(false);
 
   const settingsQuery = useLiveQuery(() => db.settings.get('default'), [dbRetryKey]);
@@ -138,6 +146,19 @@ export function App() {
     setView('trips');
   }, []);
 
+  const handleOpenInsights = useCallback(() => {
+    setTripsIntent({ mode: 'insights', routeKey: null, nonce: Date.now() });
+    setView('trips');
+  }, []);
+
+  const handleSaveRouteMeta = useCallback((routeKey: string, next: RouteMeta) => {
+    setRouteMetaMap((prev) => saveRouteMetaMap(updateRouteMetaEntry(prev, routeKey, next)));
+  }, []);
+
+  const refreshRouteMeta = useCallback(() => {
+    setRouteMetaMap(loadRouteMetaMap());
+  }, []);
+
   const clearTripsIntent = useCallback(() => {
     setTripsIntent(null);
   }, []);
@@ -231,10 +252,12 @@ export function App() {
           <DashboardView
             computedTrips={computedTrips}
             settings={settings}
+            routeMetaMap={routeMetaMap}
             isLoading={isDashboardLoading}
             loadError={dashboardLoadError}
             onRetry={handleRetryDb}
             onOpenRoute={handleOpenRoute}
+            onOpenInsights={handleOpenInsights}
             onNavigate={setView}
           />
         )}
@@ -252,6 +275,8 @@ export function App() {
           <TripsView
             computedTrips={computedTrips}
             settings={settings}
+            routeMetaMap={routeMetaMap}
+            onSaveRouteMeta={handleSaveRouteMeta}
             openIntent={tripsIntent}
             onOpenIntentHandled={clearTripsIntent}
             onNavigate={setView}
@@ -264,6 +289,7 @@ export function App() {
             fuelPrices={fuelPrices}
             tripCount={trips.length}
             storagePersisted={storagePersisted}
+            onRouteMetaChanged={refreshRouteMeta}
             onNotify={notify}
           />
         )}
