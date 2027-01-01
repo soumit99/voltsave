@@ -8,8 +8,14 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: [
+        'icon.svg',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
+        'pwa-maskable-512x512.png',
+      ],
       manifest: {
+        id: './',
         name: 'VoltSave — EV vs Petrol Savings Tracker',
         short_name: 'VoltSave',
         description:
@@ -22,10 +28,28 @@ export default defineConfig({
         scope: './',
         icons: [
           {
+            src: 'pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
             src: 'icon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
-            purpose: 'any maskable',
+            purpose: 'any',
           },
         ],
         share_target: {
@@ -38,10 +62,16 @@ export default defineConfig({
                 name: 'file',
                 accept: [
                   'text/csv',
-                  'application/csv',
+                  'text/x-csv',
                   'text/comma-separated-values',
+                  'text/plain',
+                  'application/csv',
                   'application/vnd.ms-excel',
                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                  'application/x-excel',
+                  'application/x-msexcel',
+                  'application/zip',
+                  'application/octet-stream',
                   '.csv',
                   '.xlsx',
                   '.xls',
